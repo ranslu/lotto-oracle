@@ -187,3 +187,26 @@ def uniformity_check(draws, pool):
     z = ((chi2 / k) ** (1 / 3) - (1 - 2 / (9 * k))) / math.sqrt(2 / (9 * k))
     p = 0.5 * math.erfc(z / math.sqrt(2))
     return chi2, k, p
+
+
+def grand_number_stats(bonuses, grand_pool=7):
+    """Daily Grand 'crown' stats. `bonuses` newest first.
+
+    Returns rows per Grand Number: times drawn, share %, draws since last seen, hits in last 10,
+    plus the true next-draw probability (always 1/grand_pool) and a chi-square p-value.
+    """
+    n = len(bonuses)
+    rows = []
+    for g in range(1, grand_pool + 1):
+        hits = sum(1 for b in bonuses if b == g)
+        since = next((i for i, b in enumerate(bonuses) if b == g), None)
+        rows.append({
+            "Grand #": g,
+            "Times drawn": hits,
+            "Share %": round(100 * hits / n, 1) if n else 0.0,
+            "Draws since": since if since is not None else n,
+            "In last 10": sum(1 for b in bonuses[:10] if b == g),
+            "Next draw %": round(100 / grand_pool, 1),
+        })
+    _, _, p = uniformity_check([[b] for b in bonuses], grand_pool)
+    return rows, p

@@ -7,7 +7,7 @@ from collections import Counter
 from itertools import combinations
 import random, json, os, math
 from datetime import datetime
-from pickmodes import crowd_score, crowd_label, crowd_dodger, birthday_numbers, classic_birthday_ticket, uniformity_check
+from pickmodes import crowd_score, crowd_label, crowd_dodger, birthday_numbers, classic_birthday_ticket, uniformity_check, grand_number_stats
 from blend import ASTRO_LUCKY, NUMEROLOGY_MASTER, ASTRO_WEIGHTS, blend_scores, top_blended, weighted_pick
 
 try:
@@ -1335,6 +1335,48 @@ elif pg=="o":
             f"<span style='font-size:11px;color:#4a7a9f;'> — {why_txt}</span>"
             + (f"<br><span style='font-size:12px;color:#ffe44d;'>{note}</span>" if note else "")
             + "</div>",unsafe_allow_html=True)
+
+    # ── 👑 Daily Grand: Grand Number (crown) tracker ──
+    if game_key=="daily_grand" and len(df):
+        gp=ginfo.get("grand_pool",7)
+        _gdf=df.sort_values("date",ascending=False)
+        _gb=[int(b) for b in _gdf["bonus"].tolist() if 1<=int(b)<=gp]
+        st.markdown("---")
+        st.markdown("<h3 style='color:#d4af37;font-weight:800;'>👑 Grand Number Tracker</h3>",unsafe_allow_html=True)
+        st.markdown(
+            f"<div style='background:rgba(212,175,55,0.08);border:1px solid rgba(212,175,55,0.35);"
+            f"border-radius:10px;padding:10px 16px;margin-bottom:10px;'>"
+            f"<span style='color:#f0d060;font-weight:800;font-size:15px;'>Next draw: every Grand Number is 1 in {gp} "
+            f"({100/gp:.1f}%)</span><br><span style='color:#9ab;font-size:12px;'>The crown ball has no memory. "
+            f"History below shows what happened, not what will happen.</span></div>",unsafe_allow_html=True)
+        st.markdown("<p style='color:#ffe44d;font-weight:700;margin:4px 0;'>Last 10 draws</p>",unsafe_allow_html=True)
+        for _, r in _gdf.head(10).iterrows():
+            st.markdown(
+                f"<div style='display:flex;align-items:center;gap:10px;padding:3px 0;border-bottom:1px solid rgba(212,175,55,0.1);'>"
+                f"<span style='color:#6a9abf;font-size:12px;width:92px;'>{r['date']:%a %b %d}</span>"
+                f"{render_balls(sorted(r['numbers']),freq_map,draws_since,pool,hot_threshold,cold_threshold)}"
+                f" 👑 <span class='ball ball-grand'>{int(r['bonus']):02d}</span></div>",unsafe_allow_html=True)
+        _rows,_gpv=grand_number_stats(_gb,gp)
+        _fig_g=go.Figure()
+        _fig_g.add_trace(go.Bar(x=[f"{r['Grand #']}" for r in _rows],y=[r["Share %"] for r in _rows],
+                                marker_color="#d4af37",name=f"Share of {len(_gb)} draws",
+                                text=[f"{r['Share %']}%" for r in _rows],textposition="outside"))
+        _fig_g.add_hline(y=100/gp,line_color="#00f0ff",line_dash="dash",
+                         annotation_text=f"True chance {100/gp:.1f}%",annotation_font_color="#00f0ff")
+        _fig_g.update_layout(template="plotly_dark",height=240,margin=dict(l=10,r=10,t=24,b=10),
+                             plot_bgcolor="#050d1a",paper_bgcolor="#050d1a",yaxis_title="% of draws",
+                             xaxis_title="Grand Number",showlegend=False)
+        st.plotly_chart(_fig_g,use_container_width=True)
+        st.dataframe(pd.DataFrame(_rows),hide_index=True,use_container_width=True)
+        st.caption(f"Fairness check on {len(_gb)} crown draws: p={_gpv:.2f} "
+                   + ("— spread is normal random noise." if _gpv>=0.05 else "— a bit uneven; check the data."))
+        if st.button("👑 PICK MY GRAND NUMBER",use_container_width=True,key="gn_pick"):
+            st.session_state["gn_pick_val"]=random.randint(1,gp)
+        if "gn_pick_val" in st.session_state:
+            st.markdown(f"<div style='font-size:14px;color:#f0d060;'>Your Grand Number: "
+                        f"<span class='ball ball-grand'>{st.session_state['gn_pick_val']:02d}</span> "
+                        f"<span style='color:#9ab;font-size:12px;'>(random, {100/gp:.1f}% like every other)</span></div>",
+                        unsafe_allow_html=True)
 
     st.markdown("---")
     st.markdown("<h3 style='color:#ff9ad5;font-weight:800;'>🎂 Birthday & Lucky Numbers</h3>",unsafe_allow_html=True)
