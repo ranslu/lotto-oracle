@@ -14,7 +14,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 GAMES = {
-    "lotto_max":   {"name": "Lotto Max",   "balls": 7, "max_num": 50},
+    "lotto_max":   {"name": "Lotto Max",   "balls": 7, "max_num": 52},
     "lotto_649":   {"name": "Lotto 6/49",  "balls": 6, "max_num": 49},
     "western_649": {"name": "Western 649", "balls": 6, "max_num": 49},
     "western_max": {"name": "Western Max", "balls": 7, "max_num": 50},

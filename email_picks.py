@@ -5,6 +5,13 @@ Run after fetch_lottery.py in GitHub Actions.
 """
 import json, os, smtplib, random, sys, traceback
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+LOCAL_TZ = ZoneInfo("America/Edmonton")   # GitHub cron runs late/irregular; label emails by local date
+
+
+def local_now():
+    return datetime.now(LOCAL_TZ)
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from collections import Counter
@@ -30,7 +37,7 @@ GMAIL_APP_PASS   = require_env("GMAIL_APP_PASSWORD")
 RECIPIENT        = require_env("RECIPIENT_EMAIL")
 
 GAMES = {
-    "lotto_max":   {"name": "Lotto Max",   "balls": 7,  "max_num": 50, "color": "#7c3aed"},
+    "lotto_max":   {"name": "Lotto Max",   "balls": 7,  "max_num": 52, "color": "#7c3aed"},
     "lotto_649":   {"name": "Lotto 6/49",  "balls": 6,  "max_num": 49, "color": "#1d4ed8"},
     "daily_grand": {"name": "Daily Grand", "balls": 5,  "max_num": 49, "color": "#065f46"},
     "western_max": {"name": "Western Max", "balls": 7,  "max_num": 50, "color": "#92400e"},
@@ -151,7 +158,7 @@ def game_section(game_key, cfg, draws):
     </div>"""
 
 def build_html(sections):
-    today = datetime.utcnow().strftime("%A, %B %d, %Y")
+    today = local_now().strftime("%A, %B %d, %Y")
     return f"""
 <!DOCTYPE html>
 <html>
@@ -193,7 +200,7 @@ def build_html(sections):
 
 def send_email(html_body):
     msg = MIMEMultipart("alternative")
-    msg["Subject"] = f"🔮 Lotto Oracle Picks — {datetime.utcnow().strftime('%b %d, %Y')}"
+    msg["Subject"] = f"🔮 Lotto Oracle Picks — {local_now().strftime('%b %d, %Y')}"
     msg["From"]    = f"Lotto Oracle <{GMAIL_ADDRESS}>"
     msg["To"]      = RECIPIENT
     msg.attach(MIMEText(html_body, "html"))

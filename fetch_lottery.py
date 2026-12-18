@@ -1,10 +1,19 @@
 #!/usr/bin/env python3
 """
-Runs in GitHub Actions daily at 4:30 AM UTC.
-Fetches only draws from the past 24 hours and merges into lottery_data.json.
+Runs in GitHub Actions daily (scheduled 4:30 AM UTC, but GitHub often starts it hours late).
+
+V14.1 changes
+  * Looks back 14 days for any *expected* draw date that is missing, so a skipped or late
+    run no longer leaves a permanent hole in the data.
+  * No more "<= 50" filter before slicing: Lotto Max has used 1-52 since April 2026, and the
+    old filter silently dropped 51/52 and pulled the bonus ball into the main numbers.
+  * Western 649 / Western Max: wclc.com's results pages now redirect to a JavaScript-only site,
+    so they are read from lotteryextreme.com per-draw pages instead.
+  * data_fixes.json (verified corrections) is applied on every run and always wins.
 """
-import json, requests, re
+import json
 from datetime import datetime, timedelta
+import requests
 from bs4 import BeautifulSoup
 
 HEADERS = {
@@ -14,44 +23,40 @@ HEADERS = {
     "Accept-Language": "en-CA,en;q=0.9",
 }
 
-LC_BASE   = "https://ca.lottonumbers.com"
-LCCA_BASE = "https://www.lotterycanada.com"
-WCLC_BASE = "https://www.wclc.com/winning-numbers"
+LC_BASE = "https://ca.lottonumbers.com"
+LX_BASE = "https://www.lotteryextreme.com/canada"
+LOOKBACK_DAYS = 14
 
-WEEKDAYS = {"Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"}
+# weekday(): Mon=0 … Sun=6
+GAMES = {
+    "lotto_max":   {"balls": 7, "pool": 52, "days": {1, 4}, "lc": "lotto-max",   "lx": "lottomax"},
+    "lotto_649":   {"balls": 6, "pool": 49, "days": {2, 5}, "lc": "lotto-649",   "lx": "lotto649"},
+    "daily_grand": {"balls": 5, "pool": 49, "days": {0, 3}, "lc": "daily-grand", "lx": None,
+                    "bonus_pool": 7},
+    "western_649": {"balls": 6, "pool": 49, "days": {2, 5}, "lc": None,          "lx": "western649"},
+    "western_max": {"balls": 7, "pool": 50, "days": {1, 4}, "lc": None,          "lx": "westernmax"},
+}
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────
 
 def _bs(html):
     for p in ["lxml", "html.parser"]:
-        try: return BeautifulSoup(html, p)
-        except: pass
-    return BeautifulSoup(html, "html.parser")
-
-def _date(txt):
-    txt = txt.strip()
-    parts = txt.split(None, 1)
-    if parts and parts[0] in WEEKDAYS:
-        txt = parts[1].strip() if len(parts) > 1 else ""
-    for fmt in ["%B %d, %Y", "%B %d %Y", "%b %d, %Y", "%b %d %Y",
-                "%Y-%m-%d", "%A, %B %d, %Y"]:
         try:
-            return datetime.strptime(txt, fmt).strftime("%Y-%m-%d")
-        except ValueError:
+            return BeautifulSoup(html, p)
+        except Exception:
             pass
-    return None
+    return BeautifulSoup(html, "html.parser")
 
 def _get(url, timeout=20):
     r = requests.get(url, headers=HEADERS, timeout=timeout)
     r.raise_for_status()
     return r
 
-def load_existing():
+def load_json(path):
     try:
-        with open("lottery_data.json") as f:
-            data = json.load(f)
-        return {k: v.get("draws", []) for k, v in data.items()}
+        with open(path) as f:
+            return json.load(f)
     except Exception:
         return {}
 
@@ -61,163 +66,133 @@ def _merge(new_draws, existing):
         merged[d[0]] = d
     return sorted(merged.values(), key=lambda x: x[0], reverse=True)
 
-def recent_dates(days=2):
-    """Return date strings for the past `days` days (to catch any timezone drift)."""
+def expected_dates(cfg, days=LOOKBACK_DAYS):
+    """Draw dates (by weekday) from `days` ago up to today, newest first."""
     today = datetime.utcnow().date()
-    return [(today - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(1, days + 1)]
+    out = []
+    for i in range(0, days + 1):
+        d = today - timedelta(days=i)
+        if d.weekday() in cfg["days"]:
+            out.append(d.strftime("%Y-%m-%d"))
+    return out
+
+def valid(main, bonus, cfg):
+    """Strict sanity check so a mis-parse can never reach lottery_data.json."""
+    if len(main) != cfg["balls"] or len(set(main)) != cfg["balls"]:
+        return False
+    if not all(1 <= n <= cfg["pool"] for n in main):
+        return False
+    bmax = cfg.get("bonus_pool", cfg["pool"])
+    if bonus and not (1 <= bonus <= bmax):
+        return False
+    if bonus and "bonus_pool" not in cfg and bonus in main:
+        return False
+    return True
+
+def _digits(ul):
+    return [int(li.get_text(strip=True)) for li in ul.find_all("li")
+            if li.get_text(strip=True).isdigit()]
 
 
-# ── ca.lottonumbers.com single draw page ──────────────────────────────────────
+# ── sources ───────────────────────────────────────────────────────────────────
 
-def _draw_page(game_slug, date_str, ball_count):
-    """Fetch one draw results page, return (sorted_main, bonus) or (None, None)."""
-    url = f"{LC_BASE}/{game_slug}/numbers/{date_str}"
-    try:
-        soup = _bs(_get(url).text)
-        # Find "Winning Numbers" heading then next <ul>
-        for h in soup.find_all(["h2", "h3", "h4"]):
-            if "winning" in h.get_text(strip=True).lower():
-                ul = h.find_next("ul")
-                if ul:
-                    items = [li.get_text(strip=True) for li in ul.find_all("li")
-                             if li.get_text(strip=True).isdigit()]
-                    nums = [int(x) for x in items if 1 <= int(x) <= 50]
-                    if len(nums) >= ball_count:
-                        return sorted(nums[:ball_count]), (nums[ball_count] if len(nums) > ball_count else 0)
-        # Fallback: any <ul> with the right count
-        for ul in soup.find_all("ul"):
-            items = [li.get_text(strip=True) for li in ul.find_all("li")
-                     if li.get_text(strip=True).isdigit()]
-            nums = [int(x) for x in items if 1 <= int(x) <= 50]
-            if len(nums) >= ball_count:
-                return sorted(nums[:ball_count]), (nums[ball_count] if len(nums) > ball_count else 0)
-    except Exception as e:
-        print(f"    {date_str}: {e}")
-    return None, None
+def lc_draw(cfg, date_str):
+    """ca.lottonumbers.com single draw page → (main, bonus) or None."""
+    url = f"{LC_BASE}/{cfg['lc']}/numbers/{date_str}"
+    soup = _bs(_get(url).text)
+    candidates = []
+    for h in soup.find_all(["h2", "h3", "h4"]):
+        if "winning" in h.get_text(strip=True).lower():
+            ul = h.find_next("ul")
+            if ul:
+                candidates.append(ul)
+    candidates += soup.find_all("ul")
+    for ul in candidates:
+        nums = _digits(ul)            # positions first — never filter by range before slicing
+        if len(nums) >= cfg["balls"]:
+            main = sorted(nums[:cfg["balls"]])
+            bonus = nums[cfg["balls"]] if len(nums) > cfg["balls"] else 0
+            if valid(main, bonus, cfg):
+                return main, bonus
+    return None
 
-
-# ── WCLC parser ───────────────────────────────────────────────────────────────
-
-def _parse_strong_ul(soup, ball_count):
-    draws = []
-    for strong in soup.find_all("strong"):
-        d = _date(strong.get_text(strip=True))
-        if not d:
+def lx_draw(cfg, date_str):
+    """lotteryextreme.com per-draw page: <ul class="displayball"> mains · <li class="dbx"> · bonus."""
+    url = f"{LX_BASE}/{cfg['lx']}_numbers({date_str})"
+    soup = _bs(_get(url).text)
+    ul = soup.find("ul", class_="displayball")
+    if not ul:
+        return None
+    main, bonus, after_sep = [], 0, False
+    for li in ul.find_all("li"):
+        if "dbx" in (li.get("class") or []):
+            after_sep = True
             continue
-        ul = strong.find_next("ul")
-        if not ul:
+        t = li.get_text(strip=True)
+        if not t.isdigit():
             continue
-        items = [li.get_text(strip=True) for li in ul.find_all("li")
-                 if li.get_text(strip=True).isdigit()]
-        if len(items) < ball_count:
-            continue
-        nums  = sorted(int(x) for x in items[:ball_count])
-        bonus = int(items[ball_count]) if len(items) > ball_count else 0
-        draws.append([d, nums, bonus])
-    return draws
-
-
-# ── per-game fetchers (24-hour focused) ──────────────────────────────────────
-
-def fetch_lc_game(game_slug, ball_count, existing):
-    """Try to fetch draw pages for the past 2 days; add any new results."""
-    existing_dates = {d[0] for d in existing}
-    new_draws = []
-    for date_str in recent_dates(days=2):
-        if date_str in existing_dates:
-            print(f"    {date_str}: already stored")
-            continue
-        main, bonus = _draw_page(game_slug, date_str, ball_count)
-        if main:
-            new_draws.append([date_str, main, bonus or 0])
-            print(f"    {date_str}: ✓ {main} bonus={bonus}")
+        if after_sep:
+            bonus = bonus or int(t)
         else:
-            print(f"    {date_str}: no draw")
-    return _merge(new_draws, existing)
+            main.append(int(t))
+    main = sorted(main)
+    return (main, bonus) if valid(main, bonus, cfg) else None
 
-def fetch_wclc(game_key, existing):
-    """Fetch WCLC print page and add any draws from past 2 days."""
-    ball_count = {"western_649": 6, "western_max": 7}[game_key]
-    url_map = {
-        "western_649": f"{WCLC_BASE}/western-649-extra.htm"
-                       "?channel=print&printMode=true&printFile=/western-649-extra.htm",
-        "western_max": f"{WCLC_BASE}/western-max-extra.htm"
-                       "?channel=print&printMode=true&printFile=/western-max-extra.htm",
-    }
-    new_draws = []
-    target_dates = set(recent_dates(days=2))
-    try:
-        soup = _bs(_get(url_map[game_key]).text)
-        for draw in _parse_strong_ul(soup, ball_count):
-            if draw[0] in target_dates:
-                new_draws.append(draw)
-                print(f"    {draw[0]}: ✓ {draw[1]} bonus={draw[2]}")
-    except Exception as e:
-        print(f"    WCLC error: {e}")
-    return _merge(new_draws, existing)
 
-def fetch_daily_grand(existing):
-    """Daily Grand via lotterycanada.com and ca.lottonumbers.com."""
-    existing_dates = {d[0] for d in existing}
-    new_draws = []
-    target_dates = set(recent_dates(days=2))
-
-    # Try lotterycanada.com anchor links
-    try:
-        soup = _bs(_get(f"{LCCA_BASE}/daily-grand/past-draws").text)
-        pat = re.compile(r"/daily-grand/(\d{4}-\d{2}-\d{2})")
-        for a in soup.find_all("a", href=pat):
-            date = pat.search(a["href"]).group(1)
-            if date not in target_dates or date in existing_dates:
-                continue
-            raw = re.findall(r"\d+", a.get_text(" ", strip=True))
-            nums = [int(n) for n in raw if 1 <= int(n) <= 99]
-            if len(nums) >= 6:
-                new_draws.append([date, sorted(nums[-6:-1]), nums[-1]])
-                print(f"    {date}: ✓ via lotterycanada.com")
-    except Exception as e:
-        print(f"    lotterycanada.com error: {e}")
-
-    # Fallback: ca.lottonumbers.com draw page
-    for date_str in target_dates:
-        if date_str in existing_dates or any(d[0] == date_str for d in new_draws):
+def fetch_game(key, existing):
+    cfg = GAMES[key]
+    have = {d[0] for d in existing}
+    new = []
+    for date_str in expected_dates(cfg):
+        if date_str in have:
             continue
-        main, bonus = _draw_page("daily-grand", date_str, 5)
-        if main:
-            new_draws.append([date_str, main, bonus or 0])
-            print(f"    {date_str}: ✓ via ca.lottonumbers.com")
+        got = None
+        for src_name, fn, ok in (("ca.lottonumbers.com", lc_draw, cfg["lc"]),
+                                 ("lotteryextreme.com",  lx_draw, cfg["lx"])):
+            if not ok:
+                continue
+            try:
+                got = fn(cfg, date_str)
+            except Exception as e:
+                print(f"    {date_str}: {src_name} error: {e}")
+            if got:
+                print(f"    {date_str}: ✓ {got[0]} bonus={got[1]} via {src_name}")
+                break
+        if got:
+            new.append([date_str, got[0], got[1] or 0])
+        else:
+            print(f"    {date_str}: not available yet")
+    return _merge(new, existing)
 
-    return _merge(new_draws, existing)
+def apply_fixes(key, draws, fixes):
+    fx = fixes.get(key, [])
+    if fx:
+        draws = _merge([list(d) for d in fx], draws)
+    return draws
 
 
 # ── main ──────────────────────────────────────────────────────────────────────
 
 def main():
     now = datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC")
-    print(f"Fetching last 24h lottery draws — {now}")
-    print(f"Checking dates: {', '.join(recent_dates(days=2))}\n")
+    print(f"Fetching lottery draws — {now} (look-back {LOOKBACK_DAYS} days)\n")
 
-    existing = load_existing()
+    data_in = load_json("lottery_data.json")
+    fixes = load_json("data_fixes.json")
     data = {}
 
-    jobs = {
-        "lotto_max":   lambda: fetch_lc_game("lotto-max",   7, existing.get("lotto_max",   [])),
-        "lotto_649":   lambda: fetch_lc_game("lotto-649",   6, existing.get("lotto_649",   [])),
-        "western_649": lambda: fetch_wclc("western_649",       existing.get("western_649", [])),
-        "western_max": lambda: fetch_wclc("western_max",       existing.get("western_max", [])),
-        "daily_grand": lambda: fetch_daily_grand(              existing.get("daily_grand", [])),
-    }
-
-    for key, fn in jobs.items():
+    for key in GAMES:
         print(f"── {key} ──")
-        draws = fn()
+        existing = data_in.get(key, {}).get("draws", [])
+        existing = apply_fixes(key, existing, fixes)
+        draws = fetch_game(key, existing)
         seen, clean = set(), []
         for d in draws:
             if d[0] not in seen:
                 seen.add(d[0]); clean.append(d)
         clean.sort(key=lambda x: x[0], reverse=True)
         data[key] = {"fetched_at": now, "draws": clean}
-        print(f"  => {len(clean)} total draws stored · latest: {clean[0][0] if clean else 'none'}\n")
+        print(f"  => {len(clean)} draws stored · latest: {clean[0][0] if clean else 'none'}\n")
 
     with open("lottery_data.json", "w") as f:
         json.dump(data, f, indent=2)
