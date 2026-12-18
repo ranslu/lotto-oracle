@@ -189,7 +189,7 @@ def uniformity_check(draws, pool):
     return chi2, k, p
 
 
-def grand_number_stats(bonuses, grand_pool=7):
+def grand_number_stats(bonuses, grand_pool=7, dates=None, window=20):
     """Daily Grand 'crown' stats. `bonuses` newest first.
 
     Returns rows per Grand Number: times drawn, share %, draws since last seen, hits in last 10,
@@ -206,7 +206,24 @@ def grand_number_stats(bonuses, grand_pool=7):
             "Share %": round(100 * hits / n, 1) if n else 0.0,
             "Draws since": since if since is not None else n,
             "In last 10": sum(1 for b in bonuses[:10] if b == g),
+            f"In last {window}": sum(1 for b in bonuses[:window] if b == g),
+            "Last drawn": (dates[since] if dates and since is not None else "—"),
             "Next draw %": round(100 / grand_pool, 1),
         })
     _, _, p = uniformity_check([[b] for b in bonuses], grand_pool)
     return rows, p
+
+
+def grand_pick(bonuses, mode, grand_pool=7, window=20, rng=None):
+    """Grand Number pick by mode: 'random', 'hot' (most hits in the last `window` draws) or
+    'overdue' (longest since last seen). Ties broken at random. Every pick is still 1 in grand_pool."""
+    rng = rng or random
+    nums = list(range(1, grand_pool + 1))
+    if mode == "hot":
+        score = {g: sum(1 for b in bonuses[:window] if b == g) for g in nums}
+    elif mode == "overdue":
+        score = {g: next((i for i, b in enumerate(bonuses) if b == g), len(bonuses)) for g in nums}
+    else:
+        return rng.choice(nums)
+    top = max(score.values())
+    return rng.choice([g for g in nums if score[g] == top])

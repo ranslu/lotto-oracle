@@ -7,7 +7,7 @@ from collections import Counter
 from itertools import combinations
 import random, json, os, math
 from datetime import datetime
-from pickmodes import crowd_score, crowd_label, crowd_dodger, birthday_numbers, classic_birthday_ticket, uniformity_check, grand_number_stats
+from pickmodes import crowd_score, crowd_label, crowd_dodger, birthday_numbers, classic_birthday_ticket, uniformity_check, grand_number_stats, grand_pick
 from blend import ASTRO_LUCKY, NUMEROLOGY_MASTER, ASTRO_WEIGHTS, blend_scores, top_blended, weighted_pick
 
 try:
@@ -1356,7 +1356,25 @@ elif pg=="o":
                 f"<span style='color:#6a9abf;font-size:12px;width:92px;'>{r['date']:%a %b %d}</span>"
                 f"{render_balls(sorted(r['numbers']),freq_map,draws_since,pool,hot_threshold,cold_threshold)}"
                 f" 👑 <span class='ball ball-grand'>{int(r['bonus']):02d}</span></div>",unsafe_allow_html=True)
-        _rows,_gpv=grand_number_stats(_gb,gp)
+        _gdates=[f"{d:%b %d}" for d,b in zip(_gdf["date"],_gdf["bonus"]) if 1<=int(b)<=gp]
+        _gw=st.select_slider("Hot / cold window (draws)",options=[10,20,30,50,100],value=20,key="gn_win")
+        _rows,_gpv=grand_number_stats(_gb,gp,_gdates,_gw)
+        _hits={r["Grand #"]:r[f"In last {_gw}"] for r in _rows}
+        _since={r["Grand #"]:r["Draws since"] for r in _rows}
+        _hot=sorted(_hits,key=lambda g:(-_hits[g],g))[:2]
+        _cold=sorted(_hits,key=lambda g:(_hits[g],g))[:2]
+        _over=sorted(_since,key=lambda g:(-_since[g],g))[:2]
+        def _chip(g,sub): return (f"<span class='ball ball-grand'>{g:02d}</span>"
+                                  f"<span style='color:#9ab;font-size:11px;margin-right:12px;'> {sub}</span>")
+        hc1,hc2,hc3=st.columns(3)
+        with hc1:
+            st.markdown("<b style='color:#ff4e1a;'>🔥 Hot</b><br>"+"".join(_chip(g,f"{_hits[g]}× in {_gw}") for g in _hot),unsafe_allow_html=True)
+        with hc2:
+            st.markdown("<b style='color:#00ccff;'>🧊 Cold</b><br>"+"".join(_chip(g,f"{_hits[g]}× in {_gw}") for g in _cold),unsafe_allow_html=True)
+        with hc3:
+            st.markdown("<b style='color:#ffc940;'>⏳ Overdue</b><br>"+"".join(_chip(g,f"{_since[g]} draws ago") for g in _over),unsafe_allow_html=True)
+        st.caption(f"Every one of these is still {100/gp:.1f}% for the next draw. Hot, cold and overdue describe the past only.")
+
         _fig_g=go.Figure()
         _fig_g.add_trace(go.Bar(x=[f"{r['Grand #']}" for r in _rows],y=[r["Share %"] for r in _rows],
                                 marker_color="#d4af37",name=f"Share of {len(_gb)} draws",
@@ -1367,15 +1385,37 @@ elif pg=="o":
                              plot_bgcolor="#050d1a",paper_bgcolor="#050d1a",yaxis_title="% of draws",
                              xaxis_title="Grand Number",showlegend=False)
         st.plotly_chart(_fig_g,use_container_width=True)
+
+        # Draw map: which Grand Number came up in each of the last 30 draws (oldest left → newest right)
+        _m=min(30,len(_gb)); _mb=_gb[:_m][::-1]; _md=_gdates[:_m][::-1]
+        _z=[[1 if b==g else 0 for b in _mb] for g in range(1,gp+1)]
+        _fig_m=go.Figure(go.Heatmap(z=_z,x=_md,y=[str(g) for g in range(1,gp+1)],showscale=False,
+                                    colorscale=[[0,"#07142a"],[1,"#d4af37"]],xgap=2,ygap=2,
+                                    hovertemplate="%{x}: Grand %{y}<extra></extra>"))
+        _fig_m.update_layout(template="plotly_dark",height=230,margin=dict(l=10,r=10,t=28,b=10),
+                             title=dict(text=f"👑 Draw map — last {_m} draws",font=dict(size=13,color="#f0d060")),
+                             plot_bgcolor="#050d1a",paper_bgcolor="#050d1a",yaxis_title="Grand #")
+        st.plotly_chart(_fig_m,use_container_width=True)
+
         st.dataframe(pd.DataFrame(_rows),hide_index=True,use_container_width=True)
         st.caption(f"Fairness check on {len(_gb)} crown draws: p={_gpv:.2f} "
                    + ("— spread is normal random noise." if _gpv>=0.05 else "— a bit uneven; check the data."))
-        if st.button("👑 PICK MY GRAND NUMBER",use_container_width=True,key="gn_pick"):
-            st.session_state["gn_pick_val"]=random.randint(1,gp)
+
+        st.markdown("<p style='color:#ffe44d;font-weight:700;margin:6px 0 2px;'>👑 Pick my Grand Number</p>",unsafe_allow_html=True)
+        pb1,pb2,pb3=st.columns(3)
+        for _col,_mode,_lab in ((pb1,"random","🎲 RANDOM"),(pb2,"hot","🔥 HOT"),(pb3,"overdue","⏳ OVERDUE")):
+            with _col:
+                if st.button(_lab,use_container_width=True,key=f"gn_{_mode}"):
+                    st.session_state["gn_pick_val"]=(grand_pick(_gb,_mode,gp,_gw),_mode)
         if "gn_pick_val" in st.session_state:
+            _gv,_gm=st.session_state["gn_pick_val"]
+            _why={"random":"picked at random",
+                  "hot":f"came up most in the last {_gw} draws",
+                  "overdue":f"hasn't come up for {_since.get(_gv,0)} draws"}[_gm]
             st.markdown(f"<div style='font-size:14px;color:#f0d060;'>Your Grand Number: "
-                        f"<span class='ball ball-grand'>{st.session_state['gn_pick_val']:02d}</span> "
-                        f"<span style='color:#9ab;font-size:12px;'>(random, {100/gp:.1f}% like every other)</span></div>",
+                        f"<span class='ball ball-grand'>{_gv:02d}</span> "
+                        f"<span style='color:#9ab;font-size:12px;'>— {_why}. Chance next draw: "
+                        f"<b style='color:#00f0ff;'>{100/gp:.1f}%</b>, same as every other number.</span></div>",
                         unsafe_allow_html=True)
 
     st.markdown("---")
