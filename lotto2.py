@@ -7,6 +7,7 @@ from collections import Counter
 from itertools import combinations
 import random, json, os, math
 from datetime import datetime
+from pickmodes import crowd_score, crowd_label, crowd_dodger, birthday_numbers, classic_birthday_ticket, uniformity_check, grand_number_stats, grand_pick
 from blend import ASTRO_LUCKY, NUMEROLOGY_MASTER, ASTRO_WEIGHTS, blend_scores, top_blended, weighted_pick
 
 try:
@@ -278,7 +279,7 @@ HEADERS = {
 
 GAMES = {
     "lotto_max":   {"name":"Lotto Max",   "emoji":"🔮","balls":7,"pool":52,"draws":"Tue & Fri","color":"#00f0ff"},
-    "lotto_649":   {"name":"Lotto 6/49",  "emoji":"6️⃣","balls":6,"pool":49,"draws":"Tue & Fri","color":"#ffc940"},
+    "lotto_649":   {"name":"Lotto 6/49",  "emoji":"6️⃣","balls":6,"pool":49,"draws":"Wed & Sat","color":"#ffc940"},
     "western_649": {"name":"Western 649", "emoji":"🌾","balls":6,"pool":49,"draws":"Wed & Sat","color":"#00ff9d"},
     "western_max": {"name":"Western Max", "emoji":"⭐","balls":7,"pool":50,"draws":"Tue & Fri","color":"#ff6b35"},
     "daily_grand": {"name":"Daily Grand", "emoji":"👑","balls":5,"pool":49,"draws":"Mon & Thu","color":"#d4af37","grand_pool":7},
@@ -1092,7 +1093,7 @@ box-shadow:0 4px 24px rgba(0,240,255,0.15);'>
 <div>
 <span style='font-size:28px;font-weight:900;color:#00f0ff;letter-spacing:4px;
 text-shadow:0 0 20px rgba(0,240,255,0.5);'>🔮 LOTTO ORACLE</span>
-<span style='font-size:11px;color:#3a6a8a;margin-left:16px;letter-spacing:3px;'>V14.0 · MULTI-GAME EDITION</span>
+<span style='font-size:11px;color:#3a6a8a;margin-left:16px;letter-spacing:3px;'>V14.1 · MULTI-GAME EDITION</span>
 </div>
 <a href='https://www.playalberta.ca' target='_blank' style='text-decoration:none;'>
 <div style='background:linear-gradient(135deg,#0055a4,#003d7a);border:1px solid #0077cc;
@@ -1309,6 +1310,178 @@ elif pg=="o":
         fig_s.update_layout(template="plotly_dark",height=180,margin=dict(l=10,r=10,t=10,b=10),
                             plot_bgcolor="#050d1a",paper_bgcolor="#050d1a")
         st.plotly_chart(fig_s,use_container_width=True)
+
+    # ════════════════════════════════════════════════════════════════════════
+    # V14.1 — BIRTHDAY & LUCKY NUMBERS  /  AVOID THE CROWD
+    # Honest note: neither mode changes the odds. They change how many people
+    # you'd share a jackpot with. See pickmodes.py for the research basis.
+    # ════════════════════════════════════════════════════════════════════════
+    _last=sorted(df.sort_values("date",ascending=False).iloc[0]["numbers"]) if len(df) else []
+
+    def _crowd_card(label,t,color,note=""):
+        sc,why=crowd_score(t,pool,_last); lv,lc=crowd_label(sc)
+        extra=""
+        if game_key=="daily_grand":
+            extra=f" &nbsp; 👑 <span class='ball ball-grand'>{random.randint(1,ginfo.get('grand_pool',7)):02d}</span>"
+        bh=render_balls(t,freq_map,draws_since,pool,hot_threshold,cold_threshold)
+        why_txt=" · ".join(why[:3]) if why else "nothing that crowds commonly play"
+        st.markdown(
+            f"<div style='background:rgba(0,10,30,0.55);border:1px solid rgba(0,240,255,0.12);"
+            f"border-left:4px solid {color};border-radius:8px;padding:10px 14px;margin-bottom:8px;'>"
+            f"<span style='color:{color};font-weight:800;font-size:13px;'>{label}</span><br>"
+            f"{bh}{extra}<br>"
+            f"<span style='font-size:12px;color:#6a9abf;'>Crowd risk: </span>"
+            f"<span style='font-size:12px;font-weight:800;color:{lc};'>{lv} ({sc}/100)</span>"
+            f"<span style='font-size:11px;color:#4a7a9f;'> — {why_txt}</span>"
+            + (f"<br><span style='font-size:12px;color:#ffe44d;'>{note}</span>" if note else "")
+            + "</div>",unsafe_allow_html=True)
+
+    # ── 👑 Daily Grand: Grand Number (crown) tracker ──
+    if game_key=="daily_grand" and len(df):
+        gp=ginfo.get("grand_pool",7)
+        _gdf=df.sort_values("date",ascending=False)
+        _gb=[int(b) for b in _gdf["bonus"].tolist() if 1<=int(b)<=gp]
+        st.markdown("---")
+        st.markdown("<h3 style='color:#d4af37;font-weight:800;'>👑 Grand Number Tracker</h3>",unsafe_allow_html=True)
+        st.markdown(
+            f"<div style='background:rgba(212,175,55,0.08);border:1px solid rgba(212,175,55,0.35);"
+            f"border-radius:10px;padding:10px 16px;margin-bottom:10px;'>"
+            f"<span style='color:#f0d060;font-weight:800;font-size:15px;'>Next draw: every Grand Number is 1 in {gp} "
+            f"({100/gp:.1f}%)</span><br><span style='color:#9ab;font-size:12px;'>The crown ball has no memory. "
+            f"History below shows what happened, not what will happen.</span></div>",unsafe_allow_html=True)
+        st.markdown("<p style='color:#ffe44d;font-weight:700;margin:4px 0;'>Last 10 draws</p>",unsafe_allow_html=True)
+        for _, r in _gdf.head(10).iterrows():
+            st.markdown(
+                f"<div style='display:flex;align-items:center;gap:10px;padding:3px 0;border-bottom:1px solid rgba(212,175,55,0.1);'>"
+                f"<span style='color:#6a9abf;font-size:12px;width:92px;'>{r['date']:%a %b %d}</span>"
+                f"{render_balls(sorted(r['numbers']),freq_map,draws_since,pool,hot_threshold,cold_threshold)}"
+                f" 👑 <span class='ball ball-grand'>{int(r['bonus']):02d}</span></div>",unsafe_allow_html=True)
+        _gdates=[f"{d:%b %d}" for d,b in zip(_gdf["date"],_gdf["bonus"]) if 1<=int(b)<=gp]
+        _gw=st.select_slider("Hot / cold window (draws)",options=[10,20,30,50,100],value=20,key="gn_win")
+        _rows,_gpv=grand_number_stats(_gb,gp,_gdates,_gw)
+        _hits={r["Grand #"]:r[f"In last {_gw}"] for r in _rows}
+        _since={r["Grand #"]:r["Draws since"] for r in _rows}
+        _hot=sorted(_hits,key=lambda g:(-_hits[g],g))[:2]
+        _cold=sorted(_hits,key=lambda g:(_hits[g],g))[:2]
+        _over=sorted(_since,key=lambda g:(-_since[g],g))[:2]
+        def _chip(g,sub): return (f"<span class='ball ball-grand'>{g:02d}</span>"
+                                  f"<span style='color:#9ab;font-size:11px;margin-right:12px;'> {sub}</span>")
+        hc1,hc2,hc3=st.columns(3)
+        with hc1:
+            st.markdown("<b style='color:#ff4e1a;'>🔥 Hot</b><br>"+"".join(_chip(g,f"{_hits[g]}× in {_gw}") for g in _hot),unsafe_allow_html=True)
+        with hc2:
+            st.markdown("<b style='color:#00ccff;'>🧊 Cold</b><br>"+"".join(_chip(g,f"{_hits[g]}× in {_gw}") for g in _cold),unsafe_allow_html=True)
+        with hc3:
+            st.markdown("<b style='color:#ffc940;'>⏳ Overdue</b><br>"+"".join(_chip(g,f"{_since[g]} draws ago") for g in _over),unsafe_allow_html=True)
+        st.caption(f"Every one of these is still {100/gp:.1f}% for the next draw. Hot, cold and overdue describe the past only.")
+
+        _fig_g=go.Figure()
+        _fig_g.add_trace(go.Bar(x=[f"{r['Grand #']}" for r in _rows],y=[r["Share %"] for r in _rows],
+                                marker_color="#d4af37",name=f"Share of {len(_gb)} draws",
+                                text=[f"{r['Share %']}%" for r in _rows],textposition="outside"))
+        _fig_g.add_hline(y=100/gp,line_color="#00f0ff",line_dash="dash",
+                         annotation_text=f"True chance {100/gp:.1f}%",annotation_font_color="#00f0ff")
+        _fig_g.update_layout(template="plotly_dark",height=240,margin=dict(l=10,r=10,t=24,b=10),
+                             plot_bgcolor="#050d1a",paper_bgcolor="#050d1a",yaxis_title="% of draws",
+                             xaxis_title="Grand Number",showlegend=False)
+        st.plotly_chart(_fig_g,use_container_width=True)
+
+        # Draw map: which Grand Number came up in each of the last 30 draws (oldest left → newest right)
+        _m=min(30,len(_gb)); _mb=_gb[:_m][::-1]; _md=_gdates[:_m][::-1]
+        _z=[[1 if b==g else 0 for b in _mb] for g in range(1,gp+1)]
+        _fig_m=go.Figure(go.Heatmap(z=_z,x=_md,y=[str(g) for g in range(1,gp+1)],showscale=False,
+                                    colorscale=[[0,"#07142a"],[1,"#d4af37"]],xgap=2,ygap=2,
+                                    hovertemplate="%{x}: Grand %{y}<extra></extra>"))
+        _fig_m.update_layout(template="plotly_dark",height=230,margin=dict(l=10,r=10,t=28,b=10),
+                             title=dict(text=f"👑 Draw map — last {_m} draws",font=dict(size=13,color="#f0d060")),
+                             plot_bgcolor="#050d1a",paper_bgcolor="#050d1a",yaxis_title="Grand #")
+        st.plotly_chart(_fig_m,use_container_width=True)
+
+        st.dataframe(pd.DataFrame(_rows),hide_index=True,use_container_width=True)
+        st.caption(f"Fairness check on {len(_gb)} crown draws: p={_gpv:.2f} "
+                   + ("— spread is normal random noise." if _gpv>=0.05 else "— a bit uneven; check the data."))
+
+        st.markdown("<p style='color:#ffe44d;font-weight:700;margin:6px 0 2px;'>👑 Pick my Grand Number</p>",unsafe_allow_html=True)
+        pb1,pb2,pb3=st.columns(3)
+        for _col,_mode,_lab in ((pb1,"random","🎲 RANDOM"),(pb2,"hot","🔥 HOT"),(pb3,"overdue","⏳ OVERDUE")):
+            with _col:
+                if st.button(_lab,use_container_width=True,key=f"gn_{_mode}"):
+                    st.session_state["gn_pick_val"]=(grand_pick(_gb,_mode,gp,_gw),_mode)
+        if "gn_pick_val" in st.session_state:
+            _gv,_gm=st.session_state["gn_pick_val"]
+            _why={"random":"picked at random",
+                  "hot":f"came up most in the last {_gw} draws",
+                  "overdue":f"hasn't come up for {_since.get(_gv,0)} draws"}[_gm]
+            st.markdown(f"<div style='font-size:14px;color:#f0d060;'>Your Grand Number: "
+                        f"<span class='ball ball-grand'>{_gv:02d}</span> "
+                        f"<span style='color:#9ab;font-size:12px;'>— {_why}. Chance next draw: "
+                        f"<b style='color:#00f0ff;'>{100/gp:.1f}%</b>, same as every other number.</span></div>",
+                        unsafe_allow_html=True)
+
+    st.markdown("---")
+    st.markdown("<h3 style='color:#ff9ad5;font-weight:800;'>🎂 Birthday & Lucky Numbers</h3>",unsafe_allow_html=True)
+    st.markdown(
+        "<div style='font-size:12px;color:#9ab;margin-bottom:6px;'>Uses your special dates and lucky numbers, "
+        "then fills the rest with numbers above 31 that birthday players rarely pick. "
+        "<b style='color:#ffc940;'>Your odds stay exactly the same</b> — but an all-birthday ticket "
+        "is shared with far more people if it wins.</div>",unsafe_allow_html=True)
+    bc1,bc2=st.columns(2)
+    with bc1:
+        bdays=st.text_input("Special dates (YYYY-MM-DD, comma separated)",
+                            key=f"bd_dates_{game_key}",placeholder="1980-07-14, 2012-03-02")
+    with bc2:
+        blucky=st.text_input("Lucky numbers (comma separated)",key=f"bd_lucky_{game_key}",placeholder="8, 23")
+    bkeep=st.slider("How many of your numbers to keep",1,balls_per_draw-1,min(3,balls_per_draw-1),
+                    key=f"bd_keep_{game_key}",help="Fewer keeps more of the ticket in the under-played high range.")
+    if st.button("🎂 BUILD MY BIRTHDAY TICKET",use_container_width=True,key=f"bd_btn_{game_key}"):
+        dts,bad=[],[]
+        for x in [v.strip() for v in bdays.split(",") if v.strip()]:
+            try: dts.append(datetime.strptime(x,"%Y-%m-%d").date())
+            except ValueError: bad.append(x)
+        lk=[int(v) for v in blucky.replace(" ","").split(",") if v.isdigit()]
+        mean=birthday_numbers(dts,lk,pool)
+        if bad: st.warning("Couldn't read: "+", ".join(bad)+" — use YYYY-MM-DD.")
+        if not mean:
+            st.info("Add at least one date or lucky number.")
+        else:
+            st.session_state[f"bd_res_{game_key}"]=(mean,
+                classic_birthday_ticket(mean,balls_per_draw),
+                crowd_dodger(balls_per_draw,pool,_last,keep=[n for n,_ in mean][:bkeep]))
+    bres=st.session_state.get(f"bd_res_{game_key}")
+    if bres:
+        mean,classic,smart=bres
+        st.caption("Your numbers: "+" · ".join(f"{n} ({w})" for n,w in mean[:balls_per_draw]))
+        _crowd_card("TYPICAL BIRTHDAY TICKET (what most people do)",classic,"#ff4e1a",
+                    "Same odds, but many players hold tickets like this.")
+        _crowd_card("SMART BIRTHDAY TICKET (your numbers + under-played fill)",smart,"#00ff9d",
+                    "Same odds, fewer people to split with.")
+
+    st.markdown("---")
+    st.markdown("<h3 style='color:#00ff9d;font-weight:800;'>🛡️ Avoid the Crowd</h3>",unsafe_allow_html=True)
+    st.markdown(
+        "<div style='font-size:12px;color:#9ab;margin-bottom:6px;'>Every combination has the same chance. "
+        "This picks random tickets that <b>don't</b> look like what crowds play (birthdays, 7 & 11, runs, "
+        "neat patterns, last draw), so a win is less likely to be split. "
+        "In 2022 the pattern 9-18-27-36-45-54 won a Philippine jackpot — split 433 ways.</div>",
+        unsafe_allow_html=True)
+    cn=st.slider("Tickets",1,10,3,key=f"cd_n_{game_key}")
+    if st.button("🛡️ GENERATE CROWD-DODGER TICKETS",use_container_width=True,key=f"cd_btn_{game_key}"):
+        st.session_state[f"cd_res_{game_key}"]=[crowd_dodger(balls_per_draw,pool,_last) for _ in range(cn)]
+    for i,t in enumerate(st.session_state.get(f"cd_res_{game_key}",[])):
+        _crowd_card(f"CROWD-DODGER T{i+1}",t,"#00f0ff")
+
+    with st.expander("🧪 Is this lottery actually random? (fairness check)"):
+        _fdf=df[df["date"]>=pd.Timestamp("2026-04-14")] if game_key=="lotto_max" else df
+        chi2,dof,pv=uniformity_check(_fdf["numbers"].tolist(),pool)
+        verdict=("consistent with a fair, random draw — hot/cold streaks here are normal noise"
+                 if pv>=0.05 else "a little uneven (check data — or a pool change mid-history)")
+        st.markdown(
+            f"<span style='color:#9ab;font-size:13px;'>Chi-square over {len(_fdf)} draws: "
+            f"χ²={chi2:.1f}, df={dof}, p={pv:.2f} → <b style='color:#00f0ff;'>{verdict}</b>.</span>",
+            unsafe_allow_html=True)
+        if game_key=="lotto_max":
+            st.caption("Lotto Max went from 1–50 to 1–52 in April 2026, so this check only uses draws since then.")
+
 
 # ════════════════════════════════════════════════════════════════════════════════
 # RESEARCH
