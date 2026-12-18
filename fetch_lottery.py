@@ -31,7 +31,7 @@ LOOKBACK_DAYS = 14
 GAMES = {
     "lotto_max":   {"balls": 7, "pool": 52, "days": {1, 4}, "lc": "lotto-max",   "lx": "lottomax"},
     "lotto_649":   {"balls": 6, "pool": 49, "days": {2, 5}, "lc": "lotto-649",   "lx": "lotto649"},
-    "daily_grand": {"balls": 5, "pool": 49, "days": {0, 3}, "lc": "daily-grand", "lx": None,
+    "daily_grand": {"balls": 5, "pool": 49, "days": {0, 3}, "lc": "daily-grand", "lx": "dailygrand",
                     "bonus_pool": 7},
     "western_649": {"balls": 6, "pool": 49, "days": {2, 5}, "lc": None,          "lx": "western649"},
     "western_max": {"balls": 7, "pool": 50, "days": {1, 4}, "lc": None,          "lx": "westernmax"},
