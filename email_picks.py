@@ -231,8 +231,36 @@ def send_email(html_body):
 
 # ── main ──────────────────────────────────────────────────────────────────────
 
+SENT_LOG = "last_email.json"   # committed by the workflow; remembers the last local date emailed
+
+
+def already_sent(local_date: str) -> bool:
+    """True if picks were already emailed for this Edmonton date."""
+    try:
+        with open(SENT_LOG) as f:
+            return json.load(f).get("last_sent_local_date") == local_date
+    except (FileNotFoundError, ValueError):
+        return False
+
+
+def record_sent(local_date: str) -> None:
+    with open(SENT_LOG, "w") as f:
+        json.dump({"last_sent_local_date": local_date,
+                   "sent_at_utc": datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC")}, f, indent=2)
+        f.write("\n")
+
+
 def main():
-    print(f"Generating picks — {datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')}")
+    # GitHub starts scheduled runs hours late, so the workflow runs several
+    # times a day and only the first run of each Edmonton date sends.
+    local_date = local_now().strftime("%Y-%m-%d")
+    force = os.environ.get("FORCE_SEND", "").lower() in ("1", "true", "yes")
+    if already_sent(local_date) and not force:
+        print(f"Picks for {local_date} (Edmonton) already sent — skipping. "
+              f"Run the workflow manually with force=true to send again.")
+        return
+
+    print(f"Generating picks for {local_date} (Edmonton) — {datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')}")
     sections = []
     for key, cfg in GAMES.items():
         draws = load_draws(key, days=30)
@@ -241,6 +269,7 @@ def main():
 
     html = build_html(sections)
     send_email(html)
+    record_sent(local_date)
     print("Done ✓")
 
 

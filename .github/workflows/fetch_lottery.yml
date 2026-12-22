@@ -2,17 +2,31 @@ name: Fetch Lottery Data & Email Picks
 
 on:
   schedule:
-    - cron: '30 4 * * *'   # Daily at 4:30 AM UTC (10:30 PM Mountain)
+    # GitHub often starts scheduled runs many hours late, so run four times a day.
+    # email_picks.py sends only on the first run of each Edmonton date (see last_email.json).
+    - cron: '30 4,10,16,22 * * *'   # 9:30 PM, 3:30 AM, 9:30 AM, 3:30 PM Mountain
   workflow_dispatch:
+    inputs:
+      force:
+        description: "Send the picks email even if today's was already sent"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
+
+# Never let two runs overlap, so two can't both send the same day's email.
+concurrency:
+  group: fetch-and-email
+  cancel-in-progress: false
 
 jobs:
   fetch-and-email:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: main   # latest main, so a queued run sees last_email.json from the run before it
 
       - uses: actions/setup-python@v6
         with:
@@ -39,4 +53,11 @@ jobs:
           GMAIL_ADDRESS:      ${{ secrets.GMAIL_ADDRESS }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           RECIPIENT_EMAIL:    ${{ secrets.RECIPIENT_EMAIL }}
+          FORCE_SEND:         ${{ inputs.force }}
         run: python email_picks.py
+
+      - name: Record the date the picks were sent
+        uses: stefanzweifel/git-auto-commit-action@v6
+        with:
+          commit_message: "chore: record picks email date [skip ci]"
+          file_pattern: last_email.json
