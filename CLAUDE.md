@@ -8,7 +8,7 @@
 - Keep this file short — it is loaded into every session.
 
 ## Project
-Streamlit lottery-picks app. Entry: `lotto2.py`. Data fetch: `fetch_lottery.py` → `lottery_data.json`. Email: `email_picks.py`. Deps: `requirements.txt`.
+Streamlit lottery-picks app. Entry: `lotto2.py`. Data fetch: `fetch_lottery.py` → `lottery_data.json`. Picks: `daily_picks.py` → `daily_picks.json`, one set per Edmonton date, read by the email, `generate_brief.py` and the phone widget. Email: `email_picks.py`. Deps: `requirements.txt`.
 
 ## Reference
 - LLM token/prompt-caching cost notes: `.claude/skills/token-caching/SKILL.md` (loaded on demand via the `token-caching` skill).

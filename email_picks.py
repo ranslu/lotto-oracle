@@ -1,21 +1,13 @@
 #!/usr/bin/env python3
 """
-Daily lottery picks emailer — uses last 30 days of draw data.
+Daily lottery picks emailer — sends the day's shared picks (see daily_picks.py).
 Run after fetch_lottery.py in GitHub Actions.
 """
-import json, os, smtplib, random, sys, traceback
-from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
-
-LOCAL_TZ = ZoneInfo("America/Edmonton")   # GitHub cron runs late/irregular; label emails by local date
-
-
-def local_now():
-    return datetime.now(LOCAL_TZ)
+import json, os, smtplib, sys, traceback
+from datetime import datetime
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
-from collections import Counter
-from blend import ASTRO_WEIGHTS, blend_scores, top_blended, weighted_pick
+from daily_picks import get_daily_picks, local_now   # Edmonton time: GitHub cron runs late/irregular
 
 
 def require_env(name: str) -> str:
@@ -37,78 +29,12 @@ GMAIL_APP_PASS   = require_env("GMAIL_APP_PASSWORD")
 RECIPIENT        = require_env("RECIPIENT_EMAIL")
 
 GAMES = {
-    "lotto_max":   {"name": "Lotto Max",   "balls": 7,  "max_num": 52, "color": "#7c3aed"},
-    "lotto_649":   {"name": "Lotto 6/49",  "balls": 6,  "max_num": 49, "color": "#1d4ed8"},
-    "daily_grand": {"name": "Daily Grand", "balls": 5,  "max_num": 49, "color": "#065f46"},
-    "western_max": {"name": "Western Max", "balls": 7,  "max_num": 50, "color": "#92400e"},
-    "western_649": {"name": "Western 649", "balls": 6,  "max_num": 49, "color": "#9d174d"},
+    "lotto_max":   {"name": "Lotto Max",   "color": "#7c3aed"},
+    "lotto_649":   {"name": "Lotto 6/49",  "color": "#1d4ed8"},
+    "daily_grand": {"name": "Daily Grand", "color": "#065f46"},
+    "western_max": {"name": "Western Max", "color": "#92400e"},
+    "western_649": {"name": "Western 649", "color": "#9d174d"},
 }
-
-
-# ── data loading ──────────────────────────────────────────────────────────────
-
-def load_draws(game_key, days=30):
-    """Return draws from the last `days` days for a game."""
-    try:
-        with open("lottery_data.json") as f:
-            data = json.load(f)
-        draws = data.get(game_key, {}).get("draws", [])
-    except Exception:
-        return []
-
-    cutoff = (datetime.utcnow() - timedelta(days=days)).strftime("%Y-%m-%d")
-    return [d for d in draws if d[0] >= cutoff]
-
-
-# ── pick generation ───────────────────────────────────────────────────────────
-
-def generate_picks(draws, balls, max_num):
-    """
-    Generate 3 sets of picks based on last-30-days frequency:
-      Set 1 — Hot:      top-frequency numbers
-      Set 2 — Balanced: mix of hot + cold
-      Set 3 — Lucky:    lightly weighted random
-    """
-    all_nums = [n for draw in draws for n in draw[1]]
-    freq = Counter(all_nums)
-    universe = list(range(1, max_num + 1))
-
-    # Hot: most frequent
-    hot = [n for n, _ in freq.most_common(balls * 2)]
-    set1 = sorted(random.sample(hot[:max(balls, len(hot))], min(balls, len(hot))))
-    if len(set1) < balls:                              # pad if not enough data
-        pad = [n for n in universe if n not in set1]
-        set1 += random.sample(pad, balls - len(set1))
-        set1 = sorted(set1)
-
-    # Balanced: half hot, half cold/unseen
-    cold = [n for n in universe if n not in freq or freq[n] == min(freq.values())]
-    if not cold:
-        cold = [n for n in universe if n not in hot[:balls]]
-    half = balls // 2
-    hot_part  = sorted(random.sample(hot[:balls], min(half, len(hot[:balls]))))
-    cold_part = sorted(random.sample(cold, min(balls - half, len(cold))))
-    set2 = sorted(hot_part + cold_part)
-    if len(set2) < balls:
-        pad = [n for n in universe if n not in set2]
-        set2 += random.sample(pad, balls - len(set2))
-        set2 = sorted(set2)
-
-    # Shared blended score: popular + overdue + monthly lucky + astro/numerology
-    ordered = sorted(draws, key=lambda d: d[0], reverse=True)       # newest first
-    draws_since = {}
-    for n in universe:
-        draws_since[n] = next((i for i, d in enumerate(ordered) if n in d[1]), len(ordered))
-    blend = blend_scores(freq, draws_since, max_num)
-
-    # Lucky: astro/monthly-lucky weighted pick
-    set3 = weighted_pick(blend_scores(freq, draws_since, max_num, weights=ASTRO_WEIGHTS), balls)
-
-    # Blended consensus + top-10 pool
-    set4 = sorted(top_blended(blend, balls))
-    pool10 = sorted(top_blended(blend, 10))
-
-    return set1, set2, set3, set4, pool10
 
 
 # ── HTML builder ──────────────────────────────────────────────────────────────
@@ -134,11 +60,10 @@ def picks_row(label, nums, color):
         f'<td style="padding:4px 0;">{balls}</td></tr>'
     )
 
-def game_section(game_key, cfg, draws):
-    if not draws:
+def game_section(cfg, picks):
+    if not picks:
         return f'<p style="color:#888;">No draw data available for {cfg["name"]} in the last 30 days.</p>'
 
-    s1, s2, s3, s4, pool10 = generate_picks(draws, cfg["balls"], cfg["max_num"])
     color = cfg["color"]
 
     return f"""
@@ -146,14 +71,14 @@ def game_section(game_key, cfg, draws):
                 padding:20px;margin-bottom:20px;">
       <h2 style="margin:0 0 4px;color:{color};font-size:18px;">{cfg['name']}</h2>
       <p style="margin:0 0 12px;color:#6b7280;font-size:12px;">
-        Based on {len(draws)} draws in the last 30 days
+        Based on {picks["draws"]} draws in the last 30 days
       </p>
       <table style="border-collapse:collapse;">
-        {picks_row('🔥 Hot',      s1, color)}
-        {picks_row('⚖️ Balanced', s2, color)}
-        {picks_row('🍀 Lucky',    s3, color)}
-        {picks_row('🎯 Blended',  s4, color)}
-        {picks_row('🔟 Top-10',   pool10, color)}
+        {picks_row('🔥 Hot',      picks["hot"], color)}
+        {picks_row('⚖️ Balanced', picks["balanced"], color)}
+        {picks_row('🍀 Lucky',    picks["lucky"], color)}
+        {picks_row('🎯 Blended',  picks["blended"], color)}
+        {picks_row('🔟 Top-10',   picks["top10"], color)}
       </table>
     </div>"""
 
@@ -262,10 +187,11 @@ def main():
 
     print(f"Generating picks for {local_date} (Edmonton) — {datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')}")
     sections = []
+    games = get_daily_picks()["games"]
     for key, cfg in GAMES.items():
-        draws = load_draws(key, days=30)
-        print(f"  {cfg['name']}: {len(draws)} draws in last 30 days")
-        sections.append(game_section(key, cfg, draws))
+        picks = games.get(key)
+        print(f"  {cfg['name']}: {picks['draws'] if picks else 0} draws in last 30 days")
+        sections.append(game_section(cfg, picks))
 
     html = build_html(sections)
     send_email(html)

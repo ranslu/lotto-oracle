@@ -9,9 +9,10 @@ Standard library only, no pip installs.
 import html
 import json
 import os
-import random
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+
+from daily_picks import SETS, get_daily_picks, local_now
 
 GAMES = {
     "lotto_max":   {"name": "Lotto Max",   "balls": 7, "max_num": 52},
@@ -52,7 +53,7 @@ def clean_draws(raw):
     return out
 
 
-def analyse(draws, cfg, rng):
+def analyse(draws, cfg):
     balls, max_num = cfg["balls"], cfg["max_num"]
     universe = list(range(1, max_num + 1))
 
@@ -77,25 +78,9 @@ def analyse(draws, cfg, rng):
     cold = sorted(cold_rank[:balls])
     overdue = sorted(overdue_rank[:balls])
 
-    hot_pool = hot_rank[: balls + 3]
-    overdue_pool = overdue_rank[: balls + 3]
-
-    def fill(nums):
-        nums = list(dict.fromkeys(nums))
-        if len(nums) < balls:
-            spare = [n for n in universe if n not in nums]
-            nums += rng.sample(spare, balls - len(nums))
-        return sorted(nums[:balls])
-
-    set_hot = fill(rng.sample(hot_pool, balls))
-    half = balls // 2
-    set_bal = fill(rng.sample(hot_pool, half) + rng.sample(overdue_pool, balls - half))
-    set_over = fill(rng.sample(overdue_pool, balls))
-
     return {
         "window_draws": len(recent),
         "hot": hot, "cold": cold, "overdue": overdue,
-        "picks": [("Hot", set_hot), ("Balanced", set_bal), ("Overdue", set_over)],
         "hot_set": set(hot), "cold_set": set(cold), "overdue_set": set(overdue),
     }
 
@@ -149,13 +134,13 @@ def balls_html(nums, game_sets=None, plain=False, force=""):
     return "".join(out)
 
 
-def game_card(cfg, draws, rng):
+def game_card(cfg, draws, day_picks):
     name = html.escape(cfg["name"])
     if not draws:
         return (f'<section class="card"><h2>{name}</h2>'
                 f'<p class="sub">No draw data available yet.</p></section>')
 
-    a = analyse(draws, cfg, rng)
+    a = analyse(draws, cfg)
     last_date, last_nums, last_bonus = draws[0]
     bonus_html = ""
     if last_bonus not in (None, "", 0):
@@ -166,8 +151,8 @@ def game_card(cfg, draws, rng):
 
     picks = "".join(
         f'<div class="pick"><b>{html.escape(label)}</b>'
-        f'<div class="row">{balls_html(nums, plain=True)}</div></div>'
-        for label, nums in a["picks"]
+        f'<div class="row">{balls_html(day_picks[key], plain=True)}</div></div>'
+        for key, label in SETS if day_picks
     )
     return f"""
 <section class="card">
@@ -181,14 +166,14 @@ def game_card(cfg, draws, rng):
   <div class="row">{balls_html(a['cold'], force='cold')}</div>
   <div class="label">Overdue (longest wait)</div>
   <div class="row">{balls_html(a['overdue'], force='over')}</div>
-  <div class="label">Oracle picks</div>
+  <div class="label">Today's picks (same as email)</div>
   {picks}
 </section>"""
 
 
 def build_page(data):
     now = datetime.now(timezone.utc)
-    today_str = now.strftime("%Y-%m-%d")
+    day_picks = get_daily_picks()["games"]
 
     cards = []
     newest = ""
@@ -196,8 +181,7 @@ def build_page(data):
         draws = clean_draws(data.get(key, {}).get("draws"))
         if draws and draws[0][0] > newest:
             newest = draws[0][0]
-        rng = random.Random(f"{key}-{today_str}")  # same picks all day, new picks tomorrow
-        cards.append(game_card(cfg, draws, rng))
+        cards.append(game_card(cfg, draws, day_picks.get(key)))
 
     warning = ""
     if not newest:
@@ -223,7 +207,7 @@ def build_page(data):
 <div class="wrap">
   <header>
     <h1>LOTTO ORACLE</h1>
-    <div class="date">Morning Brief &middot; {now.strftime('%A, %B %d, %Y')}</div>
+    <div class="date">Morning Brief &middot; {local_now().strftime('%A, %B %d, %Y')}</div>
   </header>
   {warning}
   {''.join(cards)}

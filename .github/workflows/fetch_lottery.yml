@@ -46,7 +46,7 @@ jobs:
         uses: stefanzweifel/git-auto-commit-action@v6
         with:
           commit_message: "chore: auto-update lottery data and brief [skip ci]"
-          file_pattern: lottery_data.json docs/brief.html
+          file_pattern: lottery_data.json daily_picks.json docs/brief.html
 
       - name: Email daily picks
         env:
@@ -60,4 +60,4 @@ jobs:
         uses: stefanzweifel/git-auto-commit-action@v6
         with:
           commit_message: "chore: record picks email date [skip ci]"
-          file_pattern: last_email.json
+          file_pattern: last_email.json daily_picks.json
