@@ -1,0 +1,4 @@
+{"harness": "2.0", "platform": "android", "name": "Lotto Oracle", "prompt": "A Lotto Oracle widget for Android, showing my Lotto Oracle picks or the latest winning numbers. Change: make sure that the widget picks match my daily email. Change: add the daily grand number. Change: Put 42 daily grand number with the circle as well. Colour the circle orange.",
+"look": {"level": 3, "style": "Ball row", "move": "symbol", "idea": "The picks of my daily email, as balls", "hero": "the picked numbers on lottery balls", "archetype": "tiles", "palette": "deep green with yellow balls", "type": "default, bold numbers"},
+"hosts": ["raw.githubusercontent.com"], "connector": null,
+"updates": [{"kind": "poll", "origin": "inferred", "minutes": 60}, {"kind": "clock", "origin": "inferred", "every": 1440}]}
